@@ -7,7 +7,6 @@
 suppressPackageStartupMessages({
   library(shiny)
   library(shinydashboard)
-  library(DT)
   library(ggplot2)
   library(plotly)
   library(dplyr)
@@ -98,6 +97,13 @@ suppressPackageStartupMessages({
   unname(out)
 }
 
+.crnvf_table_output <- function(outputId) {
+  shiny::div(
+    style = "overflow-x: auto; width: 100%;",
+    shiny::tableOutput(outputId)
+  )
+}
+
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
@@ -131,11 +137,14 @@ suppressPackageStartupMessages({
             )
           ),
           shiny::fluidRow(
-            shinydashboard::box(
-              width = 12, title = "Table", status = "primary", solidHeader = TRUE,
-              DT::DTOutput("countsTable")
-            )
-          )
+  shinydashboard::box(
+    width = 12, 
+    title = "Table", 
+    status = "primary", 
+    solidHeader = TRUE,
+    .crnvf_table_output("countsTable")
+  )
+)
         ),
         
         # ---- Incidence -----------------------------------------------------
@@ -169,7 +178,7 @@ suppressPackageStartupMessages({
           shiny::fluidRow(
             shinydashboard::box(
               width = 12, title = "Table", status = "primary", solidHeader = TRUE,
-              DT::DTOutput("irTable")
+              .crnvf_table_output("irTable")
             )
           )
         ),
@@ -193,7 +202,7 @@ suppressPackageStartupMessages({
               width = 12, title = "Raw characterization files", status = "primary",
               solidHeader = TRUE, collapsible = TRUE, collapsed = TRUE,
               shiny::uiOutput("charFilePicker"),
-              DT::DTOutput("charFileTable")
+              .crnvf_table_output("charFileTable")
             )
           )
         ),
@@ -239,14 +248,14 @@ suppressPackageStartupMessages({
             shinydashboard::box(
               width = 12, title = "Cox Model Hazard Ratios (CKD vs Non-CKD)", status = "primary", solidHeader = TRUE,
               shiny::helpText("Hazard Ratios (HR) < 1 indicate lower risk with CKD, HR > 1 indicates higher risk."),
-              DT::DTOutput("cmResultsTable")
+              .crnvf_table_output("cmResultsTable")
             )
           ),
           shiny::fluidRow(
             shinydashboard::box(
               width = 12, title = "Attrition / Retention Post-Matching", status = "info", solidHeader = TRUE,
               collapsible = TRUE,
-              DT::DTOutput("cmAttritionTable")
+              .crnvf_table_output("cmAttritionTable")
             )
           )
         ),
@@ -345,10 +354,9 @@ suppressPackageStartupMessages({
       plotly::ggplotly(p, tooltip = "text")
     })
     
-    output$countsTable <- DT::renderDT({
-      DT::datatable(counts()[, setdiff(names(counts()), ".label")],
-                    rownames = FALSE, options = list(pageLength = 25))
-    })
+    output$countsTable <- shiny::renderTable({
+      counts()[, setdiff(names(counts()), ".label"), drop = FALSE]
+    }, rownames = FALSE, digits = NULL)
     
     # ---- Incidence ---------------------------------------------------------
     incidence <- shiny::reactive({
@@ -455,9 +463,9 @@ suppressPackageStartupMessages({
       plotly::ggplotly(p, tooltip = "text")
     })
     
-    output$irTable <- DT::renderDT({
-      DT::datatable(irFiltered(), rownames = FALSE, options = list(pageLength = 25, scrollX = TRUE))
-    })
+    output$irTable <- shiny::renderTable({
+      irFiltered()
+    }, rownames = FALSE, digits = NULL)
     
     # ---- Characterization --------------------------------------------------
     charFiles <- shiny::reactive({
@@ -541,12 +549,16 @@ suppressPackageStartupMessages({
       shiny::selectInput("charFile", "File", choices = stats::setNames(files, basename(files)))
     })
     
-    output$charFileTable <- DT::renderDT({
+    output$charFileTable <- shiny::renderTable({
       shiny::req(input$charFile)
       df <- .crnvf_read_csv(input$charFile)
-      shiny::validate(shiny::need(!is.null(df), "Could not read file."))
-      DT::datatable(df, rownames = FALSE, options = list(pageLength = 15, scrollX = TRUE))
-    })
+      
+      shiny::validate(
+        shiny::need(!is.null(df), "Could not read file.")
+      )
+      
+      df
+    }, rownames = FALSE, digits = NULL)
     
     # ---- Cohort diagnostics ------------------------------------------------
     diagFolder <- shiny::reactive({
@@ -716,37 +728,70 @@ suppressPackageStartupMessages({
       plotly::ggplotly(p, tooltip = "text")
     })
     
-    output$cmResultsTable <- DT::renderDT({
+    output$cmResultsTable <- shiny::renderTable({
       resPath <- .crnvf_find_file(dbFolder(), "cm_result\\.csv$")
-      shiny::validate(shiny::need(!is.null(resPath), "No cm_result.csv found."))
+      shiny::validate(
+        shiny::need(!is.null(resPath), "No cm_result.csv found.")
+      )
+      
       df <- .crnvf_read_csv(resPath)
       
       tCol <- .crnvf_col(df, c("targetId", "target_id"))
       cCol <- .crnvf_col(df, c("comparatorId", "comparator_id"))
       oCol <- .crnvf_col(df, c("outcomeId", "outcome_id"))
       
-      if (!is.null(tCol)) df$Target <- .crnvf_label(df[[tCol]], cohortLookup)
-      if (!is.null(cCol)) df$Comparator <- .crnvf_label(df[[cCol]], cohortLookup)
-      if (!is.null(oCol)) df$Outcome <- .crnvf_label(df[[oCol]], cohortLookup)
+      if (!is.null(tCol))
+        df$Target <- .crnvf_label(df[[tCol]], cohortLookup)
+      
+      if (!is.null(cCol))
+        df$Comparator <- .crnvf_label(df[[cCol]], cohortLookup)
+      
+      if (!is.null(oCol))
+        df$Outcome <- .crnvf_label(df[[oCol]], cohortLookup)
       
       colsToShow <- intersect(
-        c("Target", "Comparator", "Outcome", "rr", "ci95Lb", "ci95Ub", "p", "targetSubjects", "comparatorSubjects",
-          "ci_95_lb", "ci_95_ub", "target_subjects", "comparator_subjects"),
+        c(
+          "Target", "Comparator", "Outcome",
+          "rr", "ci95Lb", "ci95Ub", "p",
+          "targetSubjects", "comparatorSubjects",
+          "ci_95_lb", "ci_95_ub",
+          "target_subjects", "comparator_subjects"
+        ),
         names(df)
       )
+      
       displayDf <- df[, colsToShow, drop = FALSE]
       
-      numCols <- intersect(c("rr", "ci95Lb", "ci95Ub", "p", "ci_95_lb", "ci_95_ub"), names(displayDf))
-      DT::datatable(displayDf, rownames = FALSE, options = list(pageLength = 10, scrollX = TRUE)) |>
-        DT::formatRound(columns = numCols, digits = 3)
-    })
+      numCols <- intersect(
+        c("rr", "ci95Lb", "ci95Ub", "p", "ci_95_lb", "ci_95_ub"),
+        names(displayDf)
+      )
+      
+      displayDf[numCols] <- lapply(
+        displayDf[numCols],
+        function(x) {
+          if (is.numeric(x)) round(x, digits = 3) else x
+        }
+      )
+      
+      displayDf
+    }, rownames = FALSE, digits = NULL)
     
-    output$cmAttritionTable <- DT::renderDT({
+    output$cmAttritionTable <- shiny::renderTable({
       attPath <- .crnvf_find_file(dbFolder(), "cm_attrition\\.csv$")
-      shiny::validate(shiny::need(!is.null(attPath), "No cm_attrition.csv found."))
+      
+      shiny::validate(
+        shiny::need(!is.null(attPath), "No cm_attrition.csv found.")
+      )
+      
       df <- .crnvf_read_csv(attPath)
-      DT::datatable(df, rownames = FALSE, options = list(pageLength = 10, scrollX = TRUE))
-    })
+      
+      shiny::validate(
+        shiny::need(!is.null(df), "Could not read file.")
+      )
+      
+      df
+    }, rownames = FALSE, digits = NULL)
     
     # ---- Log ---------------------------------------------------------------
     output$logText <- shiny::renderText({
@@ -764,7 +809,7 @@ suppressPackageStartupMessages({
 launchResultsViewer <- function(resultsFolder = Sys.getenv("CUSTOM_RNVF_RESULTS", "results"),
                                 launch.browser = TRUE,
                                 ...) {
-  for (pkg in c("shiny", "shinydashboard", "DT", "ggplot2", "plotly", "dplyr", "readr")) {
+  for (pkg in c("shiny", "shinydashboard", "ggplot2", "plotly", "dplyr", "readr")) {
     if (!requireNamespace(pkg, quietly = TRUE)) {
       stop("Package '", pkg, "' is required. Run renv::restore().", call. = FALSE)
     }
